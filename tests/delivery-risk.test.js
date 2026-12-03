@@ -102,7 +102,7 @@ test.before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}`;
   await api('/api/auth/register', { method: 'POST', body: { name: 'Navin R', email: 'admin@np.com', password: 'Admin@12345', department: 'management' } });
   token.admin = (await api('/api/auth/login', { method: 'POST', body: { email: 'admin@np.com', password: 'Admin@12345' } })).json.data.token;
-  for (const [key, name, department] of [['nandhini', 'Nandhini S', 'marketing'], ['siva', 'Sivakumar', 'production']]) {
+  for (const [key, name, department] of [['nandhini', 'Nandhini S', 'marketing'], ['siva', 'Sivakumar', 'production'], ['kavya', 'Kavya Accounts', 'accounts']]) {
     const made = await api('/api/users', { method: 'POST', as: 'admin', body: { name, email: `${key}@np.com`, password: 'Pass@123456', department, productionInCharge: department === 'production' } });
     assert.equal(made.status, 201, made.json.message);
     token[key] = (await api('/api/auth/login', { method: 'POST', body: { email: `${key}@np.com`, password: 'Pass@123456' } })).json.data.token;
@@ -149,6 +149,12 @@ test('a four-model order due in eight days is flagged on the enquiry, the list, 
   assert.equal(atRisk.status, 200, atRisk.json.message);
   assert.deepEqual(atRisk.json.data.map((row) => row.enquiry.number), [big.enquiry.number], 'only the one in danger');
   assert.equal(atRisk.json.meta.atRisk, 1);
+  /* Every dashboard has the drawer: any department reads the list; marketing its own buyers'. */
+  for (const as of ['kavya', 'nandhini']) {
+    const seen = await api('/api/production/at-risk', { as });
+    assert.equal(seen.status, 200, `${as}: ${seen.json.message}`);
+    assert.deepEqual(seen.json.data.map((row) => row.enquiry.number), [big.enquiry.number], as);
+  }
 
   /* Assembly's completion date after the EDD: it will miss. */
   const { default: Todo } = await import('../src/models/Todo.js');
