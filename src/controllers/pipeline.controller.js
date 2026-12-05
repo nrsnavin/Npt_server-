@@ -1627,7 +1627,12 @@ export const setEnquiryMarketingStatus = asyncHandler(transactional(async (req, 
     { from, to: status, at: new Date(), by: req.user._id, note: note || undefined },
   ];
 
-  const salesMove = MARKETING_STATUSES.find((entry) => entry.key === status)?.salesMove;
+  /*
+   * `asks`: the screen asks "Raise a task for …?" itself [web: MarketingStatusSelect], so the
+   * status no longer raises the sample or the quotation on its own — the person chooses.
+   */
+  const asks = req.body.asks === true;
+  const salesMove = asks ? null : MARKETING_STATUSES.find((entry) => entry.key === status)?.salesMove;
   const moves = salesMove &&
     enquiry.status !== salesMove &&
     !CLOSED_STATUSES.includes(enquiry.status) &&
@@ -1652,8 +1657,33 @@ export const setEnquiryMarketingStatus = asyncHandler(transactional(async (req, 
   /* The sales stage follows the stage marketing's word put it at [salesStage.service]. */
   await (await import('../services/salesStage.service.js')).syncSalesStatus(enquiry, { by: req.user._id, note: `Marketing status: ${marketingStatusLabel(status)}` });
 
-  res.json({ success: true, data: enquiry, meta: { movedTo: moves ? salesMove : null } });
+  res.json({ success: true, data: enquiry, meta: { movedTo: moves ? salesMove : null, suggest: asks ? await taskToOffer(enquiry, status) : null } });
 }));
+
+/**
+ * The department task the status picked offers [config/marketingStatuses.js STATUS_TASK]: which
+ * button, its department, and the task already open for it on the enquiry — then the screen offers
+ * Open it rather than a second one. None for a closed enquiry, or a status that raises nothing.
+ */
+async function taskToOffer(enquiry, status) {
+  const { STATUS_TASK } = await import('../config/marketingStatuses.js');
+  const kind = STATUS_TASK[status];
+  if (!kind || (enquiry.stage === CLOSED_STAGE && kind !== 'task_closed')) return null;
+  if (kind === 'task_closed') return { kind, label: 'Close the enquiry', department: null, open: null };
+  const { findHandoff } = await import('../config/handoffs.js');
+  const { findDepartment } = await import('../config/modules.js');
+  const button = findHandoff(kind);
+  if (!button) return null;
+  const open = await Todo.findOne({ enquiry: enquiry._id, kind, completed: false }).select('title createdAt department user').populate('user', 'name').lean();
+  const department = button.department === 'owner' ? 'marketing' : button.department;
+  return {
+    kind,
+    label: button.label,
+    department,
+    departmentLabel: findDepartment(department)?.label || department,
+    open: open ? { _id: open._id, title: open.title, since: open.createdAt, with: open.user?.name || null } : null,
+  };
+}
 
 /**
  * Doing a named thing to an enquiry, rather than picking a database word out of a dropdown.

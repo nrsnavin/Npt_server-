@@ -241,3 +241,51 @@ test('a Quality Issue reads QC, as a Quality Check does', async () => {
   assert.equal((await ask('quality_issue', { brief: { problem: 'Hooks pulling out under load' } })).status, 201);
   assert.equal((await read(enquiry._id)).marketingStatus, 'qc');
 });
+
+/* ---------------- The status picked by hand offers the department's task [STATUS_TASK] ---------------- */
+
+const newEnquiry = async () => (await api('/api/enquiries', {
+  method: 'POST', token: nandhini,
+  body: { customer: customerId, requirement: { modelNumber: 'NH-420', category: 'shirt' }, ...followUp },
+})).json.data;
+const pick = (id, status, token = nandhini) => api(`/api/enquiries/${id}/marketing-status`, { method: 'POST', token, body: { status, asks: true } });
+
+test('a status picked on the screen offers its department’s task, and raises nothing by itself', async () => {
+  const enquiry = await newEnquiry();
+  const sample = await pick(enquiry._id, 'sample_requested');
+  assert.equal(sample.status, 200, sample.json.message);
+  assert.deepEqual([sample.json.meta.suggest.kind, sample.json.meta.suggest.department, sample.json.meta.suggest.open], ['sample_request', 'sampling', null]);
+  assert.equal(sample.json.meta.movedTo, null, 'asked, not raised');
+  await settle();
+  assert.equal((await api(`/api/samples?enquiry=${enquiry._id}`, { token: meera })).json.data.length, 0, 'no sample until the person says so');
+
+  for (const [status, kind, department] of [
+    ['production', 'ask_edd', 'production'], ['dispatch', 'invoice_dispatch', 'despatch'],
+    ['payment_pending', 'team_payment_followup', 'payment_collection'], ['lr_copy', 'lr_copy', 'reception'],
+    ['po_received', 'po_so', 'order_confirmation'], ['qc', 'quality_check', 'quality'],
+  ]) {
+    const moved = await pick(enquiry._id, status, admin);
+    assert.equal(moved.status, 200, `${status}: ${moved.json.message}`);
+    assert.deepEqual([moved.json.meta.suggest.kind, moved.json.meta.suggest.department], [kind, department], status);
+  }
+  const label = await pick(enquiry._id, 'photos_sent', admin);
+  assert.equal(label.json.meta.suggest, null, 'a status that raises nothing offers nothing');
+  const closing = await pick(enquiry._id, 'task_closed', admin);
+  assert.equal(closing.json.meta.suggest.kind, 'task_closed', 'Task Closed offers the close-out');
+});
+
+test('a department that already has the task open: the task is named, not offered twice', async () => {
+  const enquiry = await newEnquiry();
+  const sent = await api(`/api/enquiries/${enquiry._id}/handoffs`, { method: 'POST', token: nandhini, body: { kind: 'sample_request', brief: { items: [{ model: 'NH-420', quantity: '2' }] } } });
+  assert.equal(sent.status, 201, sent.json.message);
+  await pick(enquiry._id, 'photos_sent');
+  const again = await pick(enquiry._id, 'sample_requested');
+  assert.equal(String(again.json.meta.suggest.open._id), String(sent.json.data.task._id));
+});
+
+test('an older screen that does not ask still starts the sample by itself', async () => {
+  const enquiry = await newEnquiry();
+  const old = await api(`/api/enquiries/${enquiry._id}/marketing-status`, { method: 'POST', token: nandhini, body: { status: 'sample_requested' } });
+  assert.equal(old.json.meta.movedTo, 'sample_required');
+  assert.equal(old.json.meta.suggest, null);
+});

@@ -424,6 +424,8 @@ export const enquiryCheckSchema = z.object({
 export const enquiryMarketingStatusSchema = z.object({
   status: z.enum(MARKETING_STATUS_KEYS),
   note: z.string().trim().max(500).optional(),
+  /** The screen asks whether to raise the department's task itself; the status raises nothing alone [pipeline.controller]. */
+  asks: z.boolean().optional(),
 });
 
 /** A customer follow-up from the customer list: set one, log a call on it, or close it. */
