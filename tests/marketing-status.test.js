@@ -289,3 +289,23 @@ test('an older screen that does not ask still starts the sample by itself', asyn
   assert.equal(old.json.meta.movedTo, 'sample_required');
   assert.equal(old.json.meta.suggest, null);
 });
+
+test('moved back, Admin is offered the later departments’ open tasks; forward or marketing: none', async () => {
+  const enquiry = await newEnquiry();
+  const quote = await api(`/api/enquiries/${enquiry._id}/handoffs`, { method: 'POST', token: nandhini, body: { kind: 'create_quotation', brief: { models: 'NH-420', quantity: '5000', targetPrice: '4.5' } } });
+  assert.equal(quote.status, 201, quote.json.message);
+  const forward = await pick(enquiry._id, 'pricing_discussion', admin);
+  assert.deepEqual(forward.json.meta.later, [], 'forward: nothing to close');
+  const back = await pick(enquiry._id, 'sample_requested', admin);
+  assert.deepEqual(back.json.meta.later.map((task) => [task.kind, task.department]), [['create_quotation', 'quotation']]);
+  assert.equal(String(back.json.meta.later[0]._id), String(quote.json.data.task._id));
+  /* Marketing moving back is not offered it — closing a department task outright is Admin's. */
+  await pick(enquiry._id, 'quotation_sent', admin);
+  const byMarketing = await pick(enquiry._id, 'photos_sent');
+  assert.deepEqual(byMarketing.json.meta.later, []);
+  /* Admin closes it with the existing close: the list empties. */
+  const closed = await api(`/api/workspace/todos/${quote.json.data.task._id}/admin-close`, { method: 'POST', token: admin, body: { reason: 'Moved back to samples' } });
+  assert.equal(closed.status, 200, closed.json.message);
+  await pick(enquiry._id, 'quotation_sent', admin);
+  assert.deepEqual((await pick(enquiry._id, 'photos_sent', admin)).json.meta.later, []);
+});

@@ -1657,8 +1657,39 @@ export const setEnquiryMarketingStatus = asyncHandler(transactional(async (req, 
   /* The sales stage follows the stage marketing's word put it at [salesStage.service]. */
   await (await import('../services/salesStage.service.js')).syncSalesStatus(enquiry, { by: req.user._id, note: `Marketing status: ${marketingStatusLabel(status)}` });
 
-  res.json({ success: true, data: enquiry, meta: { movedTo: moves ? salesMove : null, suggest: asks ? await taskToOffer(enquiry, status) : null } });
+  res.json({
+    success: true,
+    data: enquiry,
+    meta: {
+      movedTo: moves ? salesMove : null,
+      suggest: asks ? await taskToOffer(enquiry, status) : null,
+      /* Moved back: the later departments' tasks still open, for Admin to close or leave [web: MarketingStatusSelect]. */
+      later: asks ? await laterOpenTasks(enquiry, from, status, req.user) : [],
+    },
+  });
 }));
+
+/**
+ * The status moved back (Production → Quotation preparing): the department tasks still open on
+ * the enquiry that belong further along than the new status [config/marketingStatuses.js
+ * FROM_TASK]. Only for Admin, who alone closes a department task outright [handoff.service
+ * `closeByAdmin`]; nobody else is offered it. Moving forward, or a closed enquiry: none.
+ */
+async function laterOpenTasks(enquiry, from, status, user) {
+  const { FROM_TASK, marketingRank } = await import('../config/marketingStatuses.js');
+  const { isManagement } = await import('../utils/departments.js');
+  const { findHandoff } = await import('../config/handoffs.js');
+  const { findDepartment } = await import('../config/modules.js');
+  if (!isManagement(user) || status === 'task_closed' || marketingRank(status) >= marketingRank(from)) return [];
+  const open = await Todo.find({ enquiry: enquiry._id, completed: false, holds: { $ne: true }, kind: { $in: Object.keys(FROM_TASK) } })
+    .select('title kind department createdAt').sort({ createdAt: 1 }).lean();
+  return open
+    .filter((task) => marketingRank(FROM_TASK[task.kind]) > marketingRank(status))
+    .map((task) => ({
+      _id: task._id, title: task.title, kind: task.kind, label: findHandoff(task.kind)?.label || task.kind,
+      department: task.department, departmentLabel: findDepartment(task.department)?.label || task.department, since: task.createdAt,
+    }));
+}
 
 /**
  * The department task the status picked offers [config/marketingStatuses.js STATUS_TASK]: which
