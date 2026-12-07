@@ -42,6 +42,8 @@ export const MARKETING_STATUSES = [
   { key: 'lr_copy', label: 'LR Copy' },
   /* The LR uploaded and on its way to the buyer [handoffs `whenResult`]; closed by hand once every lorry has gone. */
   { key: 'lr_sent', label: 'LR Sent' },
+  /* The goods gone and the buyer's money still to come — chosen by hand, it offers Payment Collection's task [STATUS_TASK]. */
+  { key: 'payment_pending', label: 'Payment pending' },
   { key: 'task_closed', label: 'Task Closed' },
 ];
 
@@ -125,3 +127,24 @@ export const salesStatusesFor = (keys) =>
 /** The enquiry's marketing status: the one set, or what its sales status says. */
 export const marketingStatusOf = (enquiry) =>
   enquiry?.marketingStatus || FROM_SALES_STATUS[enquiry?.status] || 'enquiry_received';
+
+/**
+ * The department task a status picked by hand offers to raise [web: MarketingStatusSelect asks
+ * "Raise a task for …?"; pipeline.controller `setEnquiryMarketingStatus` says which]. The person
+ * then fills that task's own form — or only changes the status. Task Closed offers the close-out.
+ */
+export const STATUS_TASK = {
+  sample_requested: 'sample_request',
+  quotation_preparing: 'create_quotation',
+  pricing_discussion: 'price_negotiation',
+  po_received: 'po_so',
+  sales_order_sent: 'po_so',
+  production: 'ask_edd',
+  mould: 'mould_issue',
+  assembling: 'ask_assembling_edd',
+  qc: 'quality_check',
+  dispatch: 'invoice_dispatch',
+  payment_pending: 'team_payment_followup',
+  lr_copy: 'lr_copy',
+  task_closed: 'task_closed',
+};

@@ -401,8 +401,11 @@ export const productionWorkflow = asyncHandler(async (req, res) => {
  * warning window — an order of several models enters it well before one of one model. Read by
  * whoever reads the queue; a marketing person sees their own buyers' only.
  */
+/*
+ * Every signed-in person reads it — the side drawer on every dashboard [web: DeliveryRisk
+ * `AtRiskSide`]; a marketing person sees their own buyers' only.
+ */
 export const listOrdersAtRisk = asyncHandler(async (req, res) => {
-  if (!READERS.some((moduleKey) => canRead(req.user, moduleKey))) throw ApiError.forbidden('The orders at risk are read by the plant’s departments and marketing');
   const { ordersAtRisk } = await import('../services/deliveryRisk.service.js');
   const { ownershipFilter } = await import('../services/ownership.service.js');
   const scope = readsWholeQueue(req.user) ? {} : ownershipFilter(req.user);

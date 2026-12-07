@@ -1627,7 +1627,12 @@ export const setEnquiryMarketingStatus = asyncHandler(transactional(async (req, 
     { from, to: status, at: new Date(), by: req.user._id, note: note || undefined },
   ];
 
-  const salesMove = MARKETING_STATUSES.find((entry) => entry.key === status)?.salesMove;
+  /*
+   * `asks`: the screen asks "Raise a task for …?" itself [web: MarketingStatusSelect], so the
+   * status no longer raises the sample or the quotation on its own — the person chooses.
+   */
+  const asks = req.body.asks === true;
+  const salesMove = asks ? null : MARKETING_STATUSES.find((entry) => entry.key === status)?.salesMove;
   const moves = salesMove &&
     enquiry.status !== salesMove &&
     !CLOSED_STATUSES.includes(enquiry.status) &&
@@ -1652,8 +1657,64 @@ export const setEnquiryMarketingStatus = asyncHandler(transactional(async (req, 
   /* The sales stage follows the stage marketing's word put it at [salesStage.service]. */
   await (await import('../services/salesStage.service.js')).syncSalesStatus(enquiry, { by: req.user._id, note: `Marketing status: ${marketingStatusLabel(status)}` });
 
-  res.json({ success: true, data: enquiry, meta: { movedTo: moves ? salesMove : null } });
+  res.json({
+    success: true,
+    data: enquiry,
+    meta: {
+      movedTo: moves ? salesMove : null,
+      suggest: asks ? await taskToOffer(enquiry, status) : null,
+      /* Moved back: the later departments' tasks still open, for Admin to close or leave [web: MarketingStatusSelect]. */
+      later: asks ? await laterOpenTasks(enquiry, from, status, req.user) : [],
+    },
+  });
 }));
+
+/**
+ * The status moved back (Production → Quotation preparing): the department tasks still open on
+ * the enquiry that belong further along than the new status [config/marketingStatuses.js
+ * FROM_TASK]. Only for Admin, who alone closes a department task outright [handoff.service
+ * `closeByAdmin`]; nobody else is offered it. Moving forward, or a closed enquiry: none.
+ */
+async function laterOpenTasks(enquiry, from, status, user) {
+  const { FROM_TASK, marketingRank } = await import('../config/marketingStatuses.js');
+  const { isManagement } = await import('../utils/departments.js');
+  const { findHandoff } = await import('../config/handoffs.js');
+  const { findDepartment } = await import('../config/modules.js');
+  if (!isManagement(user) || status === 'task_closed' || marketingRank(status) >= marketingRank(from)) return [];
+  const open = await Todo.find({ enquiry: enquiry._id, completed: false, holds: { $ne: true }, kind: { $in: Object.keys(FROM_TASK) } })
+    .select('title kind department createdAt').sort({ createdAt: 1 }).lean();
+  return open
+    .filter((task) => marketingRank(FROM_TASK[task.kind]) > marketingRank(status))
+    .map((task) => ({
+      _id: task._id, title: task.title, kind: task.kind, label: findHandoff(task.kind)?.label || task.kind,
+      department: task.department, departmentLabel: findDepartment(task.department)?.label || task.department, since: task.createdAt,
+    }));
+}
+
+/**
+ * The department task the status picked offers [config/marketingStatuses.js STATUS_TASK]: which
+ * button, its department, and the task already open for it on the enquiry — then the screen offers
+ * Open it rather than a second one. None for a closed enquiry, or a status that raises nothing.
+ */
+async function taskToOffer(enquiry, status) {
+  const { STATUS_TASK } = await import('../config/marketingStatuses.js');
+  const kind = STATUS_TASK[status];
+  if (!kind || (enquiry.stage === CLOSED_STAGE && kind !== 'task_closed')) return null;
+  if (kind === 'task_closed') return { kind, label: 'Close the enquiry', department: null, open: null };
+  const { findHandoff } = await import('../config/handoffs.js');
+  const { findDepartment } = await import('../config/modules.js');
+  const button = findHandoff(kind);
+  if (!button) return null;
+  const open = await Todo.findOne({ enquiry: enquiry._id, kind, completed: false }).select('title createdAt department user').populate('user', 'name').lean();
+  const department = button.department === 'owner' ? 'marketing' : button.department;
+  return {
+    kind,
+    label: button.label,
+    department,
+    departmentLabel: findDepartment(department)?.label || department,
+    open: open ? { _id: open._id, title: open.title, since: open.createdAt, with: open.user?.name || null } : null,
+  };
+}
 
 /**
  * Doing a named thing to an enquiry, rather than picking a database word out of a dropdown.
