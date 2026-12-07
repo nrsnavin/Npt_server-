@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   listQuotations, getQuotation, createQuotation, updateQuotation, costLine, decideLine,
   reviseQuotation, sendQuotation, respondToQuotation, quotationPdf, sendPreview, previousQuotes,
+  quotationXlsx, quotationRegisterXlsx,
 } from '../controllers/quotation.controller.js';
 import { authenticate, authorize, requireModule } from '../middleware/auth.js';
 import { getQuoteNumbering, setQuoteNumbering } from '../controllers/quoteNumbering.controller.js';
@@ -35,9 +36,12 @@ router.put('/quotations/numbering', authorize('admin'), validate(quoteNumberingS
 router.post('/quotations', requireModule('pricing', 'quote'), validate(quotationSchema), createQuotation);
 /* What this mould in this material was quoted at before — beside the costing sheet. Before `/:id`. */
 router.get('/quotations/previous', requireModule('pricing'), previousQuotes);
+/* The costing register as Excel — the cost base, so Admin and the Quotation department only (checked inside). */
+router.get('/quotations/register.xlsx', requireModule('pricing'), quotationRegisterXlsx);
 router.get('/quotations/:id', requireModule('pricing'), getQuotation);
 /** The document the customer receives, rendered from the record on demand. */
 router.get('/quotations/:id/pdf', requireModule('pricing'), quotationPdf);
+router.get('/quotations/:id/xlsx', requireModule('pricing'), quotationXlsx);
 router.get('/quotations/:id/send-preview', requireModule('pricing', 'quote'), sendPreview);
 router.patch('/quotations/:id', requireModule('pricing', 'quote'), validate(quotationUpdateSchema), updateQuotation);
 /*

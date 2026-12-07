@@ -63,12 +63,13 @@ const crc32 = (buffer) => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 
-function zip(files) {
+/** A zip of `{ name, data }` parts — text or bytes. Shared with the styled workbook [utils/xlsxBook.js]. */
+export function zip(files) {
   const locals = [];
   const centrals = [];
   let offset = 0;
   for (const { name, data } of files) {
-    const raw = Buffer.from(data, 'utf8');
+    const raw = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
     const packed = deflateRawSync(raw);
     const nameBytes = Buffer.from(name, 'utf8');
     const crc = crc32(raw);

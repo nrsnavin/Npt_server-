@@ -22,6 +22,8 @@ import { priceFrom } from '../services/pricing.service.js';
 import { narrowToOwner, ownershipFilter, ownsRecord } from '../services/ownership.service.js';
 import { assertCanOwnBuyer } from '../services/assignment.service.js';
 import { renderQuotationPdf } from '../services/quotationPdf.js';
+import { renderCostingRegisterXlsx, renderQuotationXlsx } from '../services/quotationXlsx.js';
+import { XLSX_TYPE } from '../utils/xlsxBook.js';
 import { bufferOf } from '../services/storage.service.js';
 import { allVisibleTo, assertMayCost, seesCosting, visibleTo } from '../services/pricingVisibility.js';
 import { hasRequirement } from '../models/requirement.schema.js';
@@ -999,7 +1001,7 @@ export const sendQuotation = asyncHandler(async (req, res) => {
 });
 
 async function deliverAndMarkSent(req, res) {
-  const channels = { email: req.body?.email, whatsapp: req.body?.whatsapp };
+  const channels = { email: req.body?.email, whatsapp: req.body?.whatsapp, excel: req.body?.excel === true };
   const quotation = await Quotation.findById(req.params.id);
   if (!quotation || !ownsRecord(req.user, quotation)) throw ApiError.notFound('Quotation not found');
   if (CLOSED_QUOTATION_STATUSES.includes(quotation.status)) {
@@ -1116,12 +1118,21 @@ const loadForPdf = (id) =>
     .populate('lines.materialRef', 'name type')
     .populate(mouldWithPhoto('lines.mould', 'mouldCode name category sizeMm material hookType'));
 
-async function renderPdfFor(quotation) {
+/** The photographs of the models on a quotation, keyed by attachment key — for the PDF and the Excel. */
+async function photosOf(quotation) {
   const keys = [...new Set((quotation.lines || []).map((line) => line.mould?.photo?.key).filter(Boolean))];
-  const photos = new Map(
+  return new Map(
     (await Promise.all(keys.map(async (key) => [key, await bufferOf(key)]))).filter(([, bytes]) => bytes)
   );
-  return renderQuotationPdf(quotation, photos, costedResins(quotation));
+}
+
+async function renderPdfFor(quotation) {
+  return renderQuotationPdf(quotation, await photosOf(quotation), costedResins(quotation));
+}
+
+/** The same quote as an Excel sheet, laid out as the plant's '26-27 Quote' tab [services/quotationXlsx.js]. */
+async function renderXlsxFor(quotation) {
+  return renderQuotationXlsx(quotation, await photosOf(quotation), costedResins(quotation));
 }
 
 /** One quotation's PDF and its file name — attached from the enquiry's message panel too. */
@@ -1141,19 +1152,76 @@ export const quotationPdf = asyncHandler(async (req, res) => {
   res.send(pdf);
 });
 
+/** The quote as an Excel sheet — for whoever may open its PDF. */
+export const quotationXlsx = asyncHandler(async (req, res) => {
+  const quotation = await loadForPdf(req.params.id);
+  if (!quotation || !ownsRecord(req.user, quotation)) throw ApiError.notFound('Quotation not found');
+  const xlsx = await renderXlsxFor(quotation);
+  res.setHeader('Content-Type', XLSX_TYPE);
+  res.setHeader('Content-Length', xlsx.length);
+  res.setHeader('Content-Disposition', `attachment; filename="${fileSafeNumber(quotation.number)}.xlsx"`);
+  res.send(xlsx);
+});
+
+const DAY_MS = 86400000;
+const REGISTER_MAX_ROWS = 5000;
+
+/**
+ * The costing register: one row per model quoted between two dates, with the cost behind each
+ * price — the plant's 'Entry 26-27' tab [services/quotationXlsx.js]. Management and the
+ * Quotation department only [§8]: it is the cost base, line by line.
+ */
+export const quotationRegisterXlsx = asyncHandler(async (req, res) => {
+  if (!seesCosting(req.user)) throw ApiError.forbidden('The costing register is for Admin and the Quotation department');
+  const parse = (value) => {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  };
+  const to = parse(req.query.to) || new Date();
+  const from = parse(req.query.from) || new Date(to.getTime() - 30 * DAY_MS);
+  if (from > to) throw ApiError.badRequest('The From date is after the To date');
+  /* Whole days, as India counts them: the To date runs to its midnight. */
+  const filter = { ...ownershipFilter(req.user), createdAt: { $gte: startOfIndiaDay(from), $lt: new Date(startOfIndiaDay(to).getTime() + DAY_MS) } };
+  if (req.query.status) filter.status = { $in: String(req.query.status).split(',') };
+  else filter.status = { $ne: 'withdrawn' };
+
+  const quotations = await Quotation.find(filter)
+    .populate('customer', 'name')
+    .populate('lines.materialRef', 'name')
+    .populate('lines.mould', 'mouldCode material')
+    .sort('createdAt')
+    .limit(REGISTER_MAX_ROWS);
+  const xlsx = renderCostingRegisterXlsx(quotations, { title: 'Entry' });
+  const day = (date) => new Date(startOfIndiaDay(date).getTime() + 330 * 60000).toISOString().slice(0, 10);
+  res.setHeader('Content-Type', XLSX_TYPE);
+  res.setHeader('Content-Length', xlsx.length);
+  res.setHeader('Content-Disposition', `attachment; filename="quote-register-${day(from)}-to-${day(to)}.xlsx"`);
+  res.send(xlsx);
+});
+
 /* A signed link to one quotation's PDF, for WhatsApp, which fetches documents by URL. */
 const PDF_LINK_DAYS = 30;
 const PDF_LINK_KIND = 'quotation-pdf';
+
+const XLSX_LINK_KIND = 'quotation-xlsx';
 
 export function publicPdfUrl(req, quotation) {
   const expires = Date.now() + PDF_LINK_DAYS * 86400000;
   return `${publicApiBase(req)}/public/quotations/${quotation._id}/${expires}/${signatureOf(PDF_LINK_KIND, quotation._id, expires)}/${fileSafeNumber(quotation.number)}.pdf`;
 }
 
+/** The same, for the Excel copy — signed as its own kind, so a PDF link cannot be turned into it. */
+export function publicXlsxUrl(req, quotation) {
+  const expires = Date.now() + PDF_LINK_DAYS * 86400000;
+  return `${publicApiBase(req)}/public/quotations/${quotation._id}/${expires}/${signatureOf(XLSX_LINK_KIND, quotation._id, expires)}/${fileSafeNumber(quotation.number)}.xlsx`;
+}
+
 /** The PDF behind a signed link. No session: the signature is the permission. */
 export const publicQuotationPdf = asyncHandler(async (req, res) => {
-  const { id, expires, signature } = req.params;
-  const problem = linkProblem(PDF_LINK_KIND, id, expires, signature);
+  const { id, expires, signature, file } = req.params;
+  const excel = /\.xlsx$/i.test(String(file || ''));
+  const problem = linkProblem(excel ? XLSX_LINK_KIND : PDF_LINK_KIND, id, expires, signature);
   if (problem) {
     /* The reply says only "expired"; the log says which, for the person running the server. */
     console.warn(`[public-link] quotation ${id} refused: ${problem === 'signature' ? 'signature does not match — the link was made under another JWT_SECRET' : 'link past its date'}`);
@@ -1162,6 +1230,13 @@ export const publicQuotationPdf = asyncHandler(async (req, res) => {
 
   const quotation = await loadForPdf(id).catch(() => null);
   if (!quotation) throw ApiError.notFound('This link has expired. Ask for the quotation again.');
+  if (excel) {
+    const xlsx = await renderXlsxFor(quotation);
+    res.setHeader('Content-Type', XLSX_TYPE);
+    res.setHeader('Content-Length', xlsx.length);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileSafeNumber(quotation.number)}.xlsx"`);
+    return res.send(xlsx);
+  }
   const pdf = await renderPdfFor(quotation);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Length', pdf.length);
@@ -1200,6 +1275,8 @@ export const sendPreview = asyncHandler(async (req, res) => {
         template: Boolean(whatsappTemplate('quote')),
       },
       attachment: `${fileSafeNumber(quotation.number)}.pdf`,
+      /* Offered beside the PDF; the dialog ticks it [web: QuotationPdf.jsx]. */
+      excelAttachment: `${fileSafeNumber(quotation.number)}.xlsx`,
       sent,
     },
   });
@@ -1207,7 +1284,7 @@ export const sendPreview = asyncHandler(async (req, res) => {
 
 
 /** Sends the quotation the way the dialog left it; each channel delivered and logged on its own. */
-async function deliverQuotation(req, quotation, { email, whatsapp }) {
+async function deliverQuotation(req, quotation, { email, whatsapp, excel = false }) {
   const customer = quotation.customer;
   const generated = draftQuoteMessages({ quotation, customer, sender: req.user });
   const base = { customer: customer._id, enquiry: quotation.enquiry?._id || quotation.enquiry, quotation: quotation._id, event: 'quotation_sent', sentBy: req.user._id };
@@ -1222,12 +1299,15 @@ async function deliverQuotation(req, quotation, { email, whatsapp }) {
     } else {
       try {
         pdf = pdf || (await renderPdfFor(quotation));
+        const attachments = [{ filename: `${fileSafeNumber(quotation.number)}.pdf`, content: pdf, contentType: 'application/pdf' }];
+        /* The Excel copy beside it, when the sender left it ticked. */
+        if (excel) attachments.push({ filename: `${fileSafeNumber(quotation.number)}.xlsx`, content: await renderXlsxFor(quotation), contentType: XLSX_TYPE });
         const sent = await sendEmail({
           to,
           subject: email.subject,
           /* Signed with the plant's footer [services/emailSignature.js]. */
           ...customerEmail(email.body),
-          attachments: [{ filename: `${fileSafeNumber(quotation.number)}.pdf`, content: pdf, contentType: 'application/pdf' }],
+          attachments,
         });
         results.push(await CustomerMessage.create({ ...log, status: 'sent', providerId: sent.messageId, providerStatus: sent.delivered ? 'sent' : 'logged' }));
       } catch (error) {
@@ -1245,7 +1325,7 @@ async function deliverQuotation(req, quotation, { email, whatsapp }) {
       if (isProduction) {
         results.push(await CustomerMessage.create({ ...log, status: 'skipped', skipReason: 'no_provider' }));
       } else {
-        console.log(`\n[whatsapp] to ${to}\n${whatsapp.body}\n${publicPdfUrl(req, quotation)}\n`);
+        console.log(`\n[whatsapp] to ${to}\n${whatsapp.body}\n${publicPdfUrl(req, quotation)}${excel ? `\n${publicXlsxUrl(req, quotation)}` : ''}\n`);
         results.push(await CustomerMessage.create({ ...log, status: 'sent', providerStatus: 'logged' }));
       }
     } else {
@@ -1261,6 +1341,23 @@ async function deliverQuotation(req, quotation, { email, whatsapp }) {
             : {}),
         });
         results.push(await CustomerMessage.create({ ...log, status: 'sent', providerId: sent.id, providerStatus: sent.status, usedTemplate: Boolean(templateSid) }));
+        /*
+         * The Excel copy follows as a document of its own — a WhatsApp message carries one file.
+         * Its failure does not undo the quote that went: it is logged on its own row.
+         */
+        if (excel) {
+          const excelLog = { ...base, channel: 'whatsapp', recipient: to, body: `Excel copy of ${quotation.number}`, edited: false };
+          try {
+            const copy = await sendWhatsApp({
+              to,
+              body: `Excel copy of ${quotation.number}`,
+              document: { url: publicXlsxUrl(req, quotation), filename: `${fileSafeNumber(quotation.number)}.xlsx` },
+            });
+            results.push(await CustomerMessage.create({ ...excelLog, status: 'sent', providerId: copy.id, providerStatus: copy.status }));
+          } catch (error) {
+            results.push(await CustomerMessage.create({ ...excelLog, status: 'failed', error: error.message }));
+          }
+        }
       } catch (error) {
         results.push(await CustomerMessage.create({ ...log, status: 'failed', error: error.message }));
       }

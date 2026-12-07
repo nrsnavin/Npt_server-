@@ -139,6 +139,8 @@ export const quotationSendSchema = z.object({
   note: z.string().optional(),
   /* The quotation task closes with the send unless the sender unticks it [the send dialog]; then it reads Quote Sent and stays open. */
   closeTask: z.boolean().optional(),
+  /* The Excel copy of the quote goes with the PDF — attached to the email, a second document on WhatsApp. */
+  excel: z.boolean().optional(),
   email: z.object({
     send: z.boolean(),
     to: z.string().trim().max(200).optional(),
