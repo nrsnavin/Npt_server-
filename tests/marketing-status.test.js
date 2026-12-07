@@ -309,3 +309,17 @@ test('moved back, Admin is offered the later departments’ open tasks; forward 
   await pick(enquiry._id, 'quotation_sent', admin);
   assert.deepEqual((await pick(enquiry._id, 'photos_sent', admin)).json.meta.later, []);
 });
+
+test('an enquiry with no follow-up set still takes the status — the next step is written for it', async () => {
+  const enquiry = await newEnquiry();
+  const Enquiry = mongoose.model('Enquiry');
+  await Enquiry.updateOne({ _id: enquiry._id }, { $unset: { nextAction: 1, nextFollowUpDate: 1 } });
+  const asked = await pick(enquiry._id, 'sample_requested', admin);
+  assert.equal(asked.status, 200, asked.json.message);
+  /* An older screen, which starts the work itself: the enquiry moves, with a next step of its own. */
+  const old = await api(`/api/enquiries/${enquiry._id}/marketing-status`, { method: 'POST', token: admin, body: { status: 'quotation_preparing' } });
+  assert.equal(old.status, 200, old.json.message);
+  const saved = await Enquiry.findById(enquiry._id).lean();
+  assert.ok(saved.nextAction, 'a next action written');
+  assert.ok(saved.nextFollowUpDate > new Date(), 'and a follow-up day');
+});

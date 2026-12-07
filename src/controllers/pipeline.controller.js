@@ -1650,7 +1650,16 @@ export const setEnquiryMarketingStatus = asyncHandler(transactional(async (req, 
     enquiry.stage = stage;
   }
   if (moves) {
-    await moveEnquiry(enquiry, { status: salesMove, note: `Marketing status: ${marketingStatusLabel(status)}` }, req.user);
+    /*
+     * An enquiry with no follow-up set (one imported, or captured in a hurry) still moves: the
+     * status itself is the next step, chased tomorrow — rather than refusing the status with
+     * "needs a next action" [assertNextAction], which the dropdown gives no way to answer.
+     */
+    const followUp = enquiry.nextAction && enquiry.nextFollowUpDate ? {} : {
+      nextAction: enquiry.nextAction || `Follow up: ${marketingStatusLabel(status)}`,
+      nextFollowUpDate: enquiry.nextFollowUpDate || new Date(Date.now() + 24 * 60 * 60 * 1000),
+    };
+    await moveEnquiry(enquiry, { status: salesMove, note: `Marketing status: ${marketingStatusLabel(status)}`, ...followUp }, req.user);
   } else {
     await enquiry.save();
   }
