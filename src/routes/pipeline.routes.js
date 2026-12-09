@@ -13,7 +13,7 @@ import {
   marketingRoster,
   enquiryOwners,
   customerOwners,
-  listEnquiries, getEnquiry, enquiryDeletionPreview, deleteEnquiryHandler, enquiryClosePreviewHandler, enquiryCloseOutcomes, closeEnquiryOut, createEnquiry, createEnquiryGroup, updateEnquiry,
+  listEnquiries, enquiryNeighbours, getEnquiry, enquiryDeletionPreview, deleteEnquiryHandler, enquiryClosePreviewHandler, enquiryCloseOutcomes, closeEnquiryOut, createEnquiry, createEnquiryGroup, updateEnquiry,
   setEnquiryStatus, applyEnquiryAction, listEnquiryActions,
   logEnquiryActivity, setEnquiryMarketingStatus, checkEnquiry, setEnquiryEdd, setEnquiryModelEdds, setEnquiryDispatchPlan, listEnquiryActivities, enquiryActivityTypes, delegateEnquiryTo, listDelegationTargets, promoteToMould, enquiryPipeline,
   enquiryBoard,
@@ -251,6 +251,8 @@ router.get('/dashboard/follow-ups', requireModule('customers'), dashboardFollowU
 router.get('/enquiries/activities', requireModule('enquiries'), listEnquiryActivities);
 router.get('/enquiries/activity-types', requireModule('enquiries'), enquiryActivityTypes);
 router.get('/enquiries', requireModule('enquiries'), listEnquiries);
+/* Previous and next in the list the enquiry was opened from, and where it stands in it. */
+router.get('/enquiries/:id/neighbours', requireModule('enquiries'), enquiryNeighbours);
 router.post('/enquiries', requireModule('enquiries', 'write'), validate(enquirySchema), createEnquiry);
 router.post('/enquiries/group', requireModule('enquiries', 'write'), validate(enquiryGroupSchema), createEnquiryGroup);
 /* No module gate: a department that holds or held the enquiry may read it — checked inside. */
