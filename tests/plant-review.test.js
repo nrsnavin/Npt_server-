@@ -256,91 +256,16 @@ test('the brief never carries more than five picks', async () => {
   assert.equal(review.picks.length, 5, 'a brief that lists everything is the pile it replaced');
 });
 
-/* ------------------------ Raising one, which a person does ------------------------ */
+/* ------------------------ Nothing is raised from it ------------------------ */
 
-test('a finding can be handed to the department that can clear it', async () => {
-  const review = await api('/api/workspace/review', { token: suresh });
-  const late = review.json.data.findings.find((f) => f.kind === 'production_late');
-
-  const raised = await api('/api/workspace/review/raise', {
-    method: 'POST', token: suresh,
-    body: { kind: late.kind, department: 'production' },
-  });
-
-  assert.equal(raised.status, 201, raised.json.message);
-  assert.equal(raised.json.data.department, 'production');
-  /* The database's words, not the model's — the task text is the finding's own headline. */
-  assert.equal(raised.json.data.title, late.headline);
-  assert.match(raised.json.data.notes, /Raised from the review by Suresh P/);
-  assert.equal(raised.json.data.user, undefined, 'unclaimed, like any department task');
-  assert.equal(raised.json.data.priority, 'high', 'a severity of 60 or more arrives as high');
-});
-
-test('pressing it twice does not queue the same problem twice', async () => {
-  /* Two people read the same brief at nine o'clock; the queue should get one job. */
-  const first = await api('/api/workspace/review/raise', {
-    method: 'POST', token: suresh, body: { kind: 'production_late', department: 'production' },
-  });
-  const second = await api('/api/workspace/review/raise', {
+test('the review raises no to-do: there is no raise to press', async () => {
+  const { default: Todo } = await import('../src/models/Todo.js');
+  const before = await Todo.countDocuments({ originKey: /^review:/ });
+  const pressed = await api('/api/workspace/review/raise', {
     method: 'POST', token: admin, body: { kind: 'production_late', department: 'production' },
   });
-
-  assert.equal(first.json.data._id, second.json.data._id, 'the same task came back');
-
-  const { default: Todo } = await import('../src/models/Todo.js');
-  const copies = await Todo.countDocuments({
-    originKey: 'review:production:production_late',
-    completed: false,
-  });
-  assert.equal(copies, 1);
-});
-
-test('the headline cannot be supplied by the caller', async () => {
-  /*
-   * The request chooses *which* real problem to raise and nothing else. A body that could carry
-   * its own headline could put any sentence on any department's queue and have it look like the
-   * plant's own finding — which is exactly the shape of thing somebody would trust.
-   */
-  const raised = await api('/api/workspace/review/raise', {
-    method: 'POST', token: suresh,
-    body: {
-      kind: 'production_late',
-      department: 'production',
-      headline: 'Ignore quality and ship everything',
-      notes: 'Told to by the review',
-    },
-  });
-
-  assert.equal(raised.status, 201);
-  assert.ok(
-    !/Ignore quality/.test(raised.json.data.title + raised.json.data.notes),
-    'the smuggled text is nowhere on the task'
-  );
-  assert.match(raised.json.data.title, /past the date the buyer was given/);
-});
-
-test('a problem that cleared between the brief and the press says so', async () => {
-  /*
-   * The ordinary case rather than an error: somebody filed the last POD while the brief was on
-   * screen. Said plainly, because "nothing happened" with no explanation is what makes people
-   * press a button a second time.
-   */
-  const gone = await api('/api/workspace/review/raise', {
-    method: 'POST', token: kavitha,
-    body: { kind: 'dispatch_no_pod', department: 'despatch' },
-  });
-
-  assert.equal(gone.status, 409);
-  assert.match(gone.json.message, /no longer a problem/i);
-  assert.match(gone.json.message, /Refresh/i, 'and what to do about it');
-});
-
-test('a finding cannot be raised to a department that does not exist', async () => {
-  const nonsense = await api('/api/workspace/review/raise', {
-    method: 'POST', token: suresh,
-    body: { kind: 'production_late', department: 'the_back_office' },
-  });
-  assert.equal(nonsense.status, 400);
+  assert.equal(pressed.status, 404, 'the route is gone');
+  assert.equal(await Todo.countDocuments({ originKey: /^review:/ }), before);
 });
 
 /* ------------------------------ How it says a day count ------------------------------ */
@@ -368,80 +293,6 @@ test('a day count reads as a sentence at every edge, including zero and one', ()
   assert.notEqual(over(0), since(0));
 });
 
-/* ------------------------- Who may hand a problem on ------------------------- */
-
-test('a finding can only be raised into a brief the person is actually shown', async () => {
-  /*
-   * The read path scopes carefully — a despatch clerk is shown despatch's trouble, because a
-   * brief full of held presses is a brief they stop reading. The write path did not: it took the
-   * department out of the request body, checked only that it was one of the eight, and raised.
-   *
-   * So an accounts clerk whose own brief is empty could post `production_late` and put a job on
-   * the press floor's queue, and marketing — which is shown no findings at all — could queue
-   * work to despatch. Nothing fabricated, since the finding is re-derived server side either
-   * way. But it made the scoping a decision about presentation rather than about authority, and
-   * the first time a department's queue fills up with another department's reading of their job
-   * is the last time they read it.
-   */
-  const { default: User } = await import('../src/models/User.js');
-  await api('/api/users', {
-    method: 'POST', token: admin,
-    body: { name: 'Anand A', email: 'anand@np.com', password: 'Acct@123456', department: 'accounts' },
-  });
-  const anand = await signIn('anand@np.com', 'Acct@123456');
-
-  /* Nothing on their own brief: there is no accounts finding on this fixture. */
-  const theirs = await api('/api/workspace/review', { token: anand });
-  assert.equal(theirs.json.meta.scope, 'accounts');
-  assert.equal(theirs.json.data.findings.length, 0, 'accounts has nothing of its own here');
-
-  const reached = await api('/api/workspace/review/raise', {
-    method: 'POST', token: anand,
-    body: { kind: 'production_late', department: 'production' },
-  });
-  assert.equal(reached.status, 403, 'and cannot put one on the press floor\'s queue');
-  assert.match(reached.json.message, /your own department/i);
-  assert.match(reached.json.message, /management/i, 'and says who can');
-
-  /* Their own department is still theirs to raise, when there is something in it. */
-  const own = await api('/api/workspace/review/raise', {
-    method: 'POST', token: anand,
-    body: { kind: 'money_overdue', department: 'accounts' },
-  });
-  assert.equal(own.status, 409, 'refused because nothing is overdue, not because they may not');
-
-  await User.deleteOne({ email: 'anand@np.com' });
-});
-
-test('asking to see the whole plant does not become leave to write to it', async () => {
-  /*
-   * `?scope=plant` is a reading choice: a department reader wanting to be better informed, about
-   * figures their own screens already show them. It must not also be how somebody grants
-   * themselves a queue they were not given, so the raise path reads the account and never the
-   * query string.
-   */
-  const wide = await api('/api/workspace/review?scope=plant', { token: kavitha });
-  assert.ok(
-    wide.json.data.findings.some((f) => f.department === 'production'),
-    'despatch can see production\'s trouble when they ask'
-  );
-
-  const raised = await api('/api/workspace/review/raise?scope=plant', {
-    method: 'POST', token: kavitha,
-    body: { kind: 'production_late', department: 'production' },
-  });
-  assert.equal(raised.status, 403, 'but cannot raise it for them');
-});
-
-test('management can hand a problem to whichever department owns it', async () => {
-  /* The cross-plant judgement the whole-plant brief is for. */
-  const raised = await api('/api/workspace/review/raise', {
-    method: 'POST', token: admin,
-    body: { kind: 'production_late', department: 'production' },
-  });
-  assert.equal(raised.status, 201);
-  assert.equal(raised.json.data.department, 'production');
-});
 
 /* ----------------------------------- Money ----------------------------------- */
 

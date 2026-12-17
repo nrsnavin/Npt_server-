@@ -49,7 +49,7 @@ async function departmentOf(user) {
  * are about, and the To-do list holds only what people write, and the department tasks they work.
  * Off unless AUTO_TODOS=on (kept switchable, and on in the tests that describe those reminders).
  * `raiseTask` and `raiseDepartmentTask` answer null, which every caller already reads as "nobody
- * to ask"; `byHand` is a person pressing a button to raise one (the review's Raise task).
+ * to ask"; `byHand` is a person pressing a button to raise one (no screen offers one now).
  */
 export const autoTodos = () => process.env.AUTO_TODOS === 'on';
 
