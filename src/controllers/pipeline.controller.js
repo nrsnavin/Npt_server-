@@ -984,7 +984,8 @@ export const listEnquiries = asyncHandler(async (req, res) => {
       .populate('customer', 'code name assignedTo')
       .populate('assignedTo', 'name')
       .populate(mouldWithPhoto())
-      .sort(sort)
+      /* `_id` breaks ties, so the list and Previous / Next on an enquiry agree on the order. */
+      .sort(withTiebreak(sort))
       .skip((page - 1) * limit)
       .limit(limit),
     Enquiry.countDocuments(filter),
@@ -1009,6 +1010,52 @@ export const listEnquiries = asyncHandler(async (req, res) => {
   const rows = data.map((enquiry) => ({ ...enquiry.toJSON(), progress: progress.get(String(enquiry._id)) }));
 
   paginated(res, rows, { page, limit, total }, { stageCounts });
+});
+
+/** The list's order, with `_id` last so two enquiries on the same date keep one order everywhere. */
+const withTiebreak = (sort) => `${sort} _id`;
+const NEIGHBOUR_LIMIT = 5000;
+
+/**
+ * Previous and next to an enquiry, in the list the person opened it from — the same search,
+ * filters, view and sort the Enquiries list sent [web: components/EnquiryWalk.jsx] — with where
+ * it stands ("3 of 42"). An enquiry that has just left the list (closed, moved on) is placed by
+ * `at`, the position it had: the one now in its place is next, the one before it previous.
+ */
+export const enquiryNeighbours = asyncHandler(async (req, res) => {
+  const { sort } = listParams(req.query, {
+    searchFields: ENQUIRY_SEARCH_FIELDS,
+    defaultSort: '-enquiryDate',
+    sortable: ENQUIRY_SORTABLE,
+  });
+  const filter = await enquiryFilters(req);
+  const [rows, total] = await Promise.all([
+    Enquiry.find(filter).select('_id').sort(withTiebreak(sort)).limit(NEIGHBOUR_LIMIT).lean(),
+    Enquiry.countDocuments(filter),
+  ]);
+  const ids = rows.map((row) => String(row._id));
+  const at = ids.indexOf(String(req.params.id));
+  let previous = null;
+  let next = null;
+  if (at !== -1) {
+    previous = ids[at - 1] || null;
+    next = ids[at + 1] || null;
+  } else {
+    const hint = Math.floor(Number(req.query.at));
+    if (hint >= 1) {
+      next = ids[hint - 1] || null;
+      previous = ids[hint - 2] || null;
+    }
+  }
+  const named = await Enquiry.find({ _id: { $in: [previous, next].filter(Boolean) } })
+    .select('number customer prospect')
+    .populate('customer', 'name')
+    .lean();
+  const label = (id) => {
+    const row = id && named.find((entry) => String(entry._id) === id);
+    return row ? { _id: id, number: row.number, customer: row.customer?.name || row.prospect?.name || null } : null;
+  };
+  res.json({ success: true, data: { position: at === -1 ? null : at + 1, total, previous: label(previous), next: label(next) } });
 });
 
 /**
