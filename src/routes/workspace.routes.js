@@ -20,14 +20,13 @@ import {
   markAnnouncementRead,
   deleteAnnouncement,
 } from '../controllers/workspace.controller.js';
-import { plantReview, raiseFinding } from '../controllers/review.controller.js';
+import { plantReview } from '../controllers/review.controller.js';
 import { adminOnly, authenticate, requireModule } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
   todoSchema,
   todoUpdateSchema,
   todoEscalateSchema,
-  raiseFindingSchema,
   noteSchema,
   noteUpdateSchema,
   announcementSchema,
@@ -165,9 +164,7 @@ router.delete('/todos/:id', deleteTodo);
  * audience §25's red flag names.
  */
 router.get('/review', plantReview);
-/* And handing one of them to the department that can clear it — an ordinary task, raised by the
-   person who pressed it. The finding is re-derived server side, never accepted from the body. */
-router.post('/review/raise', validate(raiseFindingSchema), raiseFinding);
+/* Read only: no to-do is raised from the review, by a press or otherwise. */
 
 /* Notifications on this device — the installed app's pushes. */
 router.get('/push/key', pushKey);
